@@ -13,9 +13,10 @@ raise a GitHub issue or open a pull request with a fix.
 As in previous assignments, we use `uv` to manage dependencies.
 
 1. Install all packages except `flash-attn`, then all packages (`flash-attn` is weird)
+
 ```
 uv sync --no-install-package flash-attn
-uv sync
+uv sync --extra gpu
 ```
 
 2. Run the required unit tests:
