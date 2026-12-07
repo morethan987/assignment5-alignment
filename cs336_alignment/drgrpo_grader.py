@@ -19,11 +19,12 @@ Provides a math answer grading function with high recall.
 Based on HF math_verify, verl, open reasoner zero, etc.
 """
 
+import contextlib
 import re
 import signal
+from dataclasses import dataclass
 from itertools import islice, zip_longest
 from math import isclose
-from typing import Optional
 
 import sympy
 from latex2sympy2_extended import latex2sympy
@@ -36,17 +37,17 @@ from sympy.parsing.sympy_parser import parse_expr
 
 
 # Dan Hendrycks' code
-def mathd_normalize_answer(answer: Optional[str]) -> Optional[str]:
+def mathd_normalize_answer(answer: str | None) -> str | None:
     if answer is None:
         return None
     answer = answer.strip()
     try:
         # Remove enclosing `\text{}`.
-        m = re.search("^\\\\text\{(?P<text>.+?)\}$", answer)
+        m = re.search("^\\\\text\\{(?P<text>.+?)\\}$", answer)
         if m is not None:
             answer = m.group("text").strip()
         return _strip_string(answer)
-    except:
+    except (AssertionError, IndexError, TypeError, ValueError):
         return answer
 
 
@@ -200,9 +201,7 @@ def _strip_string(string):
                 if substr[0] == "{":
                     new_str += substr
                 else:
-                    try:
-                        assert len(substr) >= 2
-                    except:
+                    if len(substr) < 2:
                         return string
                     a = substr[0]
                     b = substr[1]
@@ -229,11 +228,11 @@ def _strip_string(string):
         try:
             a = int(a)
             b = int(b)
-            assert string == f"{a}/{b}"
-            new_string = "\\frac{" + str(a) + "}{" + str(b) + "}"
-            return new_string
-        except:
+        except ValueError:
             return string
+        if string != f"{a}/{b}":
+            return string
+        return "\\frac{" + str(a) + "}{" + str(b) + "}"
 
     def _remove_right_units(string):
         # "\\text{ " only ever occurs (at least in the val set) when describing units
@@ -317,7 +316,7 @@ def _strip_string(string):
 
     # remove percentage
     string = string.replace("\\%", "")
-    string = string.replace("\%", "")
+    string = string.replace(r"\%", "")
 
     # " 0." equivalent to " ." and "{0." equivalent to "{." Alternatively, add "0" if "." is the start of the string
     string = string.replace(" .", " 0.")
@@ -329,9 +328,8 @@ def _strip_string(string):
         string = "0" + string
 
     # to consider: get rid of e.g. "k = " or "q = " at beginning
-    if len(string.split("=")) == 2:
-        if len(string.split("=")[0]) <= 2:
-            string = string.split("=")[1]
+    if len(string.split("=")) == 2 and len(string.split("=")[0]) <= 2:
+        string = string.split("=")[1]
 
     # fix sqrt3 --> sqrt{3}
     string = _fix_sqrt(string)
@@ -527,55 +525,42 @@ def numeric_equal(prediction: float, reference: float):
 def symbolic_equal(a, b):
     def _parse(s):
         for f in [parse_latex, parse_expr, latex2sympy]:
-            try:
+            with contextlib.suppress(Exception):
                 return f(s.replace("\\\\", "\\"))
-            except:
-                try:
-                    return f(s)
-                except:
-                    pass
+            with contextlib.suppress(Exception):
+                return f(s)
         return s
 
     a = _parse(a)
     b = _parse(b)
 
     # direct equal
-    try:
+    with contextlib.suppress(Exception):
         if str(a) == str(b) or a == b:
             return True
-    except:
-        pass
 
     # simplify equal
-    try:
+    with contextlib.suppress(Exception):
         if a.equals(b) or simplify(a - b) == 0:
             return True
-    except:
-        pass
 
     # equation equal
-    try:
+    with contextlib.suppress(Exception):
         if (abs(a.lhs - a.rhs)).equals(abs(b.lhs - b.rhs)):
             return True
-    except:
-        pass
 
-    try:
+    with contextlib.suppress(Exception):
         if numeric_equal(float(N(a)), float(N(b))):
             return True
-    except:
-        pass
 
     # matrix
-    try:
+    with contextlib.suppress(Exception):
         # if a and b are matrix
         if a.shape == b.shape:
             _a = a.applyfunc(lambda x: round(x, 3))
             _b = b.applyfunc(lambda x: round(x, 3))
             if _a.equals(_b):
                 return True
-    except:
-        pass
 
     return False
 
@@ -601,56 +586,49 @@ def _is_latex_equal(str1, str2):
 
 
 def is_latex_equal(given_answer: str, ground_truth: str) -> bool:
-    try:
-        with timeout(1):
-            try:
-                if (len(given_answer) > 128 and repeatness(given_answer)) or (
-                    len(ground_truth) > 128 and repeatness(ground_truth)
-                ):
-                    return False
-                # First conduct normalized string matching.
-                ground_truth_normalized = _normalize(ground_truth)
-                given_normalized = _normalize(given_answer)
-                if ground_truth_normalized is None:
-                    return False
-                if ground_truth_normalized == given_normalized:
-                    return True
+    with timeout(1), contextlib.suppress(Exception):
+        if (len(given_answer) > 128 and repeatness(given_answer)) or (
+            len(ground_truth) > 128 and repeatness(ground_truth)
+        ):
+            return False
+        # First conduct normalized string matching.
+        ground_truth_normalized = _normalize(ground_truth)
+        given_normalized = _normalize(given_answer)
+        if ground_truth_normalized == given_normalized:
+            return True
 
-                # Next call math verify.
-                given_answer.replace("\n", "")
-                ground_truth.replace("\n", "")
-                if "$" not in given_answer:
-                    given_answer = f"${given_answer}$"
-                if "$" not in ground_truth:
-                    ground_truth = f"${ground_truth}$"
-                return verify(
-                    parse(
-                        ground_truth,
-                        extraction_config=(
-                            LatexExtractionConfig(boxed_match_priority=0),
-                            ExprExtractionConfig(),
-                        ),
-                        fallback_mode="no_fallback",
-                        extraction_mode=["first_match"],
-                        parsing_timeout=1,
-                    ),
-                    parse(
-                        given_answer,
-                        extraction_config=(
-                            LatexExtractionConfig(boxed_match_priority=0),
-                            ExprExtractionConfig(),
-                        ),
-                        fallback_mode="no_fallback",
-                        extraction_mode=["first_match"],
-                        parsing_timeout=1,
-                    ),
-                    timeout_seconds=1,
-                )
-                # or symbolic_equal(ground_truth, given_answer)
-            except Exception:
-                return False
-    except TimeoutError:
-        return False
+        # Next call math verify.
+        given_answer.replace("\n", "")
+        ground_truth.replace("\n", "")
+        if "$" not in given_answer:
+            given_answer = f"${given_answer}$"
+        if "$" not in ground_truth:
+            ground_truth = f"${ground_truth}$"
+        return verify(
+            parse(
+                ground_truth,
+                extraction_config=(
+                    LatexExtractionConfig(boxed_match_priority=0),
+                    ExprExtractionConfig(),
+                ),
+                fallback_mode="no_fallback",
+                extraction_mode="first_match",
+                parsing_timeout=1,
+            ),
+            parse(
+                given_answer,
+                extraction_config=(
+                    LatexExtractionConfig(boxed_match_priority=0),
+                    ExprExtractionConfig(),
+                ),
+                fallback_mode="no_fallback",
+                extraction_mode="first_match",
+                parsing_timeout=1,
+            ),
+            timeout_seconds=1,
+        )
+        # or symbolic_equal(ground_truth, given_answer)
+    return False
 
 
 def is_value_equal(given_answer: str, ground_truth: str) -> bool:
@@ -659,18 +637,20 @@ def is_value_equal(given_answer: str, ground_truth: str) -> bool:
     given_answer_normalized_mathd = mathd_normalize_answer(given_answer)
 
     str_equal = ground_truth_normalized_mathd == given_answer_normalized_mathd
+    if ground_truth_normalized_mathd is None or given_answer_normalized_mathd is None:
+        return str_equal
     try:
         number_equal = float(ground_truth_normalized_mathd) == float(
             given_answer_normalized_mathd
         )
         return str_equal or number_equal
-    except Exception:
+    except ValueError:
         return str_equal
 
 
 # sympy might hang -- we don't care about trying to be lenient in these cases
 BAD_SUBSTRINGS = ["^{", "^("]
-BAD_REGEXES = ["\^[0-9]+\^", "\^[0-9][0-9]+"]
+BAD_REGEXES = [r"\^[0-9]+\^", r"\^[0-9][0-9]+"]
 TUPLE_CHARS = "()[]"
 
 
@@ -714,8 +694,8 @@ def _is_float(num: str) -> bool:
 
 def _is_int(x: float) -> bool:
     try:
-        return abs(x - int(round(x))) <= 1e-7
-    except:
+        return abs(x - round(x)) <= 1e-7
+    except (OverflowError, TypeError, ValueError):
         return False
 
 
@@ -726,16 +706,15 @@ def _is_frac(expr: str) -> bool:
 def _str_is_int(x: str) -> bool:
     try:
         x = _strip_properly_formatted_commas(x)
-        x = float(x)
-        return abs(x - int(round(x))) <= 1e-7
-    except:
+        val = float(x)
+        return abs(val - round(val)) <= 1e-7
+    except (OverflowError, TypeError, ValueError):
         return False
 
 
-def _str_to_int(x: str) -> bool:
+def _str_to_int(x: str) -> int:
     x = x.replace(",", "")
-    x = float(x)
-    return int(x)
+    return int(float(x))
 
 
 def _inject_implicit_mixed_number(step: str):
@@ -750,7 +729,7 @@ def _inject_implicit_mixed_number(step: str):
 
 def _strip_properly_formatted_commas(expr: str):
     # We want to be careful because we don't want to strip tuple commas
-    p1 = re.compile("(\d)(,)(\d\d\d)($|\D)")
+    p1 = re.compile(r"(\d)(,)(\d\d\d)($|\D)")
     while True:
         next_expr = p1.sub("\\1\\3\\4", expr)
         if next_expr == expr:
@@ -761,11 +740,8 @@ def _strip_properly_formatted_commas(expr: str):
 
 def _normalize(expr: str) -> str:
     """Normalize answer expressions."""
-    if expr is None:
-        return None
-
     # Remove enclosing `\text{}`.
-    m = re.search("^\\\\text\{(?P<text>.+?)\}$", expr)
+    m = re.search("^\\\\text\\{(?P<text>.+?)\\}$", expr)
     if m is not None:
         expr = m.group("text")
 
@@ -798,20 +774,18 @@ def _normalize(expr: str) -> str:
         "inch",
         "yard",
     ]:
-        expr = re.sub(f"{unit}(es)?(s)? *(\^[0-9]+)?", "", expr)
-    expr = re.sub("\^ *\\\\circ", "", expr)
+        expr = re.sub(rf"{unit}(es)?(s)? *(\^[0-9]+)?", "", expr)
+    expr = re.sub("\\^ *\\\\circ", "", expr)
 
     if len(expr) > 0 and expr[0] == "{" and expr[-1] == "}":
         expr = expr[1:-1]
 
     expr = re.sub(",\\\\! *", "", expr)
     if _is_float(expr) and _is_int(float(expr)):
-        expr = str(int(round(float(expr))))
+        expr = str(round(float(expr)))
     if "\\" in expr:
-        try:
+        with contextlib.suppress(Exception):
             expr = _parse_latex(expr)
-        except:
-            pass
 
     # edge case with mixed numbers and negative signs
     expr = re.sub("- *", "-", expr)
@@ -835,7 +809,7 @@ def _normalize(expr: str) -> str:
 def count_unknown_letters_in_expr(expr: str):
     expr = expr.replace("sqrt", "")
     expr = expr.replace("frac", "")
-    letters_in_expr = set([x for x in expr if x.isalpha()])
+    letters_in_expr = {x for x in expr if x.isalpha()}
     return len(letters_in_expr)
 
 
@@ -857,15 +831,13 @@ def should_allow_eval(expr: str):
 
 def are_equal_under_sympy(ground_truth_normalized: str, given_normalized: str):
     are_equal = False
-    try:
+    with contextlib.suppress(Exception):
         expr = f"({ground_truth_normalized})-({given_normalized})"
         if should_allow_eval(expr):
             sympy_diff = _sympy_parse(expr)
             simplified = sympy.simplify(sympy_diff)
             if simplified == 0:
                 are_equal = True
-    except:
-        pass
     return are_equal
 
 
@@ -880,7 +852,7 @@ def split_tuple(expr: str):
         len(expr) > 2
         and expr[0] in TUPLE_CHARS
         and expr[-1] in TUPLE_CHARS
-        and all([ch not in expr[1:-1] for ch in TUPLE_CHARS])
+        and all(ch not in expr[1:-1] for ch in TUPLE_CHARS)
     ):
         elems = [elem.strip() for elem in expr[1:-1].split(",")]
     else:
@@ -918,27 +890,20 @@ def last_boxed_only_string(string):
 
 def remove_boxed(s):
     left = "\\boxed{"
-    try:
-        assert s[: len(left)] == left
-        assert s[-1] == "}"
-        return s[len(left) : -1]
-    except:
+    if not isinstance(s, str) or not s.startswith(left) or not s.endswith("}"):
         return None
+    return s[len(left) : -1]
 
 
-def extract_boxed_answer(solution: str) -> str:
+def extract_boxed_answer(solution: str) -> str | None:
     """Extract the answer from inside a LaTeX \\boxed{} command"""
-    solution = last_boxed_only_string(solution)
-    solution = remove_boxed(solution)
-    return solution
+    boxed = last_boxed_only_string(solution)
+    return remove_boxed(boxed)
 
 
 def grade_answer_sympy(given_answer: str, ground_truth: str) -> bool:
     ground_truth_normalized = _normalize(ground_truth)
     given_normalized = _normalize(given_answer)
-
-    if ground_truth_normalized is None:
-        return False
 
     if ground_truth_normalized == given_normalized:
         return True
@@ -949,12 +914,14 @@ def grade_answer_sympy(given_answer: str, ground_truth: str) -> bool:
     ground_truth_elems = split_tuple(ground_truth_normalized)
     given_elems = split_tuple(given_normalized)
 
-    if len(ground_truth_elems) > 1 and (
-        ground_truth_normalized[0] != given_normalized[0]
-        or ground_truth_normalized[-1] != given_normalized[-1]
+    if (
+        len(ground_truth_elems) > 1
+        and (
+            ground_truth_normalized[0] != given_normalized[0]
+            or ground_truth_normalized[-1] != given_normalized[-1]
+        )
+        or len(ground_truth_elems) != len(given_elems)
     ):
-        is_correct = False
-    elif len(ground_truth_elems) != len(given_elems):
         is_correct = False
     else:
         for ground_truth_elem, given_elem in zip(ground_truth_elems, given_elems):
@@ -978,12 +945,10 @@ def grade_answer_mathd(given_answer: str, ground_truth: str) -> bool:
     given_answer_normalized_mathd = mathd_normalize_answer(given_answer)
 
     # be at least as lenient as mathd
-    if ground_truth_normalized_mathd == given_answer_normalized_mathd:
-        return True
-    return False
+    return ground_truth_normalized_mathd == given_answer_normalized_mathd
 
 
-def extract_answer(passage: str) -> str:
+def extract_answer(passage: str) -> str | None:
     if "\\boxed" in passage:
         return extract_boxed_answer(passage)
     return None
@@ -991,7 +956,10 @@ def extract_answer(passage: str) -> str:
 
 def grade(model_answer: str, gt_answer: str, fast: bool = True):
     if "\\boxed" in gt_answer:
-        gt_answer = extract_answer(gt_answer)
+        extracted_gt = extract_answer(gt_answer)
+        if extracted_gt is None:
+            return False
+        gt_answer = extracted_gt
     correct = grade_answer_mathd(model_answer, gt_answer) or grade_answer_sympy(
         model_answer, gt_answer
     )
@@ -1005,19 +973,22 @@ def grade(model_answer: str, gt_answer: str, fast: bool = True):
     return correct
 
 
-def r1_zero_reward_fn(response, ground_truth, fast=True):
+@dataclass
+class Reward:
+    format_reward: float
+    answer_reward: float
+    reward: float
+
+
+def r1_zero_reward_fn(response, ground_truth, fast=True) -> Reward:
     # We are strict about format to evaluate our models.
     if "</think> <answer>" in response and "</answer>" in response:
         model_answer = response.split("<answer>")[-1].replace("</answer>", "")
         if "\\boxed" in model_answer:
             model_answer = extract_answer(model_answer)
             if model_answer is None:
-                return {
-                    "format_reward": 1.0,
-                    "answer_reward": 0.0,
-                    "reward": 0.0
-                }
-        if isinstance(ground_truth, float) or isinstance(ground_truth, int):
+                return Reward(format_reward=1.0, answer_reward=0.0, reward=0.0)
+        if isinstance(ground_truth, (float, int)):
             ground_truth = str(ground_truth)
         if isinstance(ground_truth, str):
             is_correct = grade(model_answer, ground_truth, fast)
@@ -1026,37 +997,21 @@ def r1_zero_reward_fn(response, ground_truth, fast=True):
             for gt in ground_truth:
                 is_correct |= grade(model_answer, gt, fast)
         if is_correct:
-            return {
-                "format_reward": 1.0,
-                "answer_reward": 1.0,
-                "reward": 1.0
-            }
+            return Reward(format_reward=1.0, answer_reward=1.0, reward=1.0)
         else:
             # Formatted but wrong answer; no format reward to avoid hacking.
-            return {
-                "format_reward": 1.0,
-                "answer_reward": 0.0,
-                "reward": 0.0
-            }
+            return Reward(format_reward=1.0, answer_reward=0.0, reward=0.0)
     else:
         # Unformatted.
-        return {
-            "format_reward": 0.0,
-            "answer_reward": 0.0,
-            "reward": 0.0
-        }
+        return Reward(format_reward=0.0, answer_reward=0.0, reward=0.0)
 
 
-def question_only_reward_fn(response, ground_truth, fast=True):
+def question_only_reward_fn(response, ground_truth, fast=True) -> Reward:
     model_answer = extract_answer(response)
     if model_answer is None:
         # Cannot even parse anything.
-        return {
-            "format_reward": 0.0,
-            "answer_reward": 0.0,
-            "reward": 0.0
-        }
-    if isinstance(ground_truth, float) or isinstance(ground_truth, int):
+        return Reward(format_reward=0.0, answer_reward=0.0, reward=0.0)
+    if isinstance(ground_truth, (float, int)):
         ground_truth = str(ground_truth)
     if isinstance(ground_truth, str):
         is_correct = grade(model_answer, ground_truth, fast)
@@ -1066,15 +1021,13 @@ def question_only_reward_fn(response, ground_truth, fast=True):
             is_correct |= grade(model_answer, gt, fast)
     if is_correct:
         # Correctness reward.
-        return {
-            "format_reward": 1.0,
-            "answer_reward": 1.0,
-            "reward": 1.0
-        }
+        return Reward(format_reward=1.0, answer_reward=1.0, reward=1.0)
     else:
         # Formatted but wrong answer; no format reward to avoid hacking.
-        return {
-            "format_reward": 1.0,
-            "answer_reward": 0.0,
-            "reward": 0.0
-        }
+        return Reward(format_reward=1.0, answer_reward=0.0, reward=0.0)
+
+
+if __name__ == "__main__":
+    content = "\\boxed{{this is my asnwer}}"
+    ans = extract_answer(content)
+    print(ans)
