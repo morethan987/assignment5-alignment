@@ -126,3 +126,50 @@
     ```
   ]
 
+== Compute the variance of the policy gradient estimator
+
+
+Let $pi_theta$ define a policy over the binary action space $cal(A) = {0, 1}$ with $pi_(theta(A=1)) = p = sigma(theta)$, where $sigma$ represents the sigmoid function $sigma(theta) = frac(1, 1 + e^(-theta))$. Our binary reward function will assign reward 1 to action $A = 1$ and reward 0 otherwise, or $r(A) = bold(1){A = 1}$.
+
++ Let the policy gradient estimator be given by
+  $ frac(1, n) sum_(i=1)^n r(A_i) nabla_theta log pi_theta (A_i) $
+  given $n$ samples $A_i tilde.op^("iid") pi_theta$. What is the variance of this estimator?
+
+  *Deliverable*: An expression in terms of $n$ and $p$, accompanied by a derivation.
+
+  #response[
+    Denote $r(A_i) nabla_theta log pi_theta (A_i)$ as $Z_i$. Since the action space on contains 2 possible values, we can simply rewirte the expectation to the weighted sum.
+
+    $ E[(Z_i)^2] = p (1-p)^2 $
+    $ E[Z_i] = p (1-p) $
+
+    Thus the variance is
+    $ "Var"_1(hat(g)) = (E[(Z_i)^2] - E[Z_i]^2) / n = (p (1-p)^3) / n. $
+  ]
+
++ Let the baseline-adjusted policy gradient estimator be given by
+  $ frac(1, n) sum_(i=1)^n (r(A_i) - b) nabla_theta log pi_theta (A_i) $
+  given $n$ samples $A_i tilde.op^("iid") pi_theta$. What is the variance of this estimator?
+
+  *Deliverable*: An expression in terms of $n$, $b$, and $p$, accompanied by a derivation and some discussion.
+
+  #response[
+    The $E[Z_i]$ keeps the same as
+    $ E[Z_i] = p (1-p). $
+
+    The $E[(Z_i)^2]$ is much more complex
+    $ E[(Z_i)^2] = p (1-b)^2 (1-p)^2 + (1-p) b^2 p^2 $
+
+    Thus the variance is
+    $ "Var"_2(hat(g)) = (p (1-p) (p+1-b)^2) / n. $
+  ]
+
++ What is the resulting variance if we substitute the "population mean" baseline $b = p$? Compare this variance to that of the unadjusted policy gradient estimator: is it always lower, always higher, or sometimes higher or lower depending on $p$?
+
+  #response[
+    If $b = p$, the ratio of $"Var"_1$ and $"Var"_2$ is
+
+    $ "Var"_1 / "Var"_2 = (1-p)^2 $
+
+    which is always less than 1 which means that we can always narrows the variance by setting $b = p$.
+  ]
