@@ -173,3 +173,32 @@ Let $pi_theta$ define a policy over the binary action space $cal(A) = {0, 1}$ wi
 
     which is always less than 1 which means that we can always narrows the variance by setting $b = p$.
   ]
+
+== Prompt and output tokenization
+
+*Deliverable:* Implement a method `tokenize_prompt_and_output` that tokenizes the prompt and output separately, concatenates them together without inserting special tokens, and constructs a `response_mask`. The following interface is recommended:
+
+```python
+def tokenize_prompt_and_output(
+    prompt_strs: list[str],
+    output_strs: list[str],
+    tokenizer: PreTrainedTokenizer,
+) -> dict[str, torch.Tensor]:
+```
+
+Tokenize the prompt and output strings, and construct a mask aligned with labels that is 1 for response tokens and 0 for other tokens (prompt or padding).
+
+Args:
+- `prompt_strs: list[str]` List of prompt strings.
+- `output_strs: list[str]` List of output strings.
+- `tokenizer: PreTrainedTokenizer` Tokenizer to use for tokenization.
+
+Returns:
+- `dict[str, torch.Tensor]`. Let `prompt_and_output_lens` be a list containing the lengths of the concatenated tokenized prompt and output strings. Then the returned dictionary should have the following keys:
+  - `input_ids` torch.Tensor of shape (batch_size, max(prompt_and_output_lens) - 1): the tokenized prompt and output strings, with the final token sliced off.
+  - `labels` torch.Tensor of shape (batch_size, max(prompt_and_output_lens) - 1): shifted input ids, i.e., the input ids without the first token.
+  - `response_mask` torch.Tensor of shape (batch_size, max(prompt_and_output_lens) - 1): a mask aligned with labels, with value 1 where the corresponding label token is part of the response and 0 otherwise.
+
+To test your code, implement `adapters.run_tokenize_prompt_and_output` . Then, run the test with `uv run pytest -k test_tokenize_prompt_and_output` and make sure your implementation passes it.
+
+#response[Success. Refer `tokenize_prompt_and_output` function in `cs336_alignment/checkpoint.py` file.]
