@@ -1,7 +1,9 @@
 import torch
+import torch.nn.functional as F
 from transformers import (
     AutoModelForCausalLM,
     AutoTokenizer,
+    PreTrainedModel,
     PreTrainedTokenizerBase,
 )
 
@@ -48,3 +50,23 @@ def tokenize_prompt_and_output(
         "labels": labels,
         "response_mask": response_mask,
     }
+
+
+@torch.inference_mode()
+def get_response_log_probs(
+    model: PreTrainedModel,
+    input_ids: torch.Tensor,
+    labels: torch.Tensor,
+    return_token_entropy: bool = False,
+) -> dict[str, torch.Tensor]:
+    logits: torch.Tensor = model(input_ids).logits  # [B, S, V]
+    log_probs_all = F.log_softmax(logits, dim=-1)
+    labels = labels.unsqueeze(-1)
+    log_probs = torch.gather(log_probs_all, dim=-1, index=labels).squeeze(-1)
+    result = {"log_probs": log_probs}
+
+    if return_token_entropy:
+        probs = torch.exp(log_probs_all)
+        token_entropy = -torch.sum(probs * log_probs_all, dim=-1)  # (B, S)
+        result["token_entropy"] = token_entropy
+    return result

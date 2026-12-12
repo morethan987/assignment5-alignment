@@ -202,3 +202,35 @@ Returns:
 To test your code, implement `adapters.run_tokenize_prompt_and_output` . Then, run the test with `uv run pytest -k test_tokenize_prompt_and_output` and make sure your implementation passes it.
 
 #response[Success. Refer `tokenize_prompt_and_output` function in `cs336_alignment/checkpoint.py` file.]
+
+== Response log-probs
+
+*Deliverable:* Implement a method `get_response_log_probs` that gets per-token conditional log-probabilities (given the previous tokens) from a causal language model, and optionally the entropy of the model's next-token distribution.
+
+The following interface is recommended:
+
+```python
+def get_response_log_probs(
+    model: PreTrainedModel,
+    input_ids: torch.Tensor,
+    labels: torch.Tensor,
+    return_token_entropy: bool = False,
+) -> dict[str, torch.Tensor]:
+```
+
+Args:
+
+- `model: PreTrainedModel` HuggingFace model used for scoring (placed on the correct device and in `inference mode` if gradients should not be computed).
+- `input_ids: torch.Tensor` shape (batch_size, sequence_length), concatenated prompt + response tokens as produced by your tokenization method.
+- `labels: torch.Tensor` shape (batch_size, sequence_length), labels as produced by your tokenization method.
+- `return_token_entropy: bool` If True, also return per-token entropy.
+
+Returns:
+
+- `dict[str, torch.Tensor]`.
+  - `"log_probs"` shape (batch_size, sequence_length), conditional log-probabilities $log p_theta (x_t | x_(<t))$,
+  - `"token_entropy"` optional, shape (batch_size, sequence_length), per-token entropy for each position (present only if return_token_entropy=True).
+
+To test your code, implement `[adapters.run_get_response_log_probs]`. Then run `uv run pytest -k test_get_response_log_probs` and ensure the test passes.
+
+#response[Success. Refer `get_response_log_probs` function in `cs336_alignment/checkpoint.py` file.]
