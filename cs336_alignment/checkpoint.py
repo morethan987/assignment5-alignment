@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import torch
 import torch.nn.functional as F
 from transformers import (
@@ -6,6 +8,8 @@ from transformers import (
     PreTrainedModel,
     PreTrainedTokenizerBase,
 )
+
+from cs336_alignment.drgrpo_grader import Reward
 
 
 def get_model_and_tokenizer(model_id_or_dir: str, device: str):
@@ -70,3 +74,37 @@ def get_response_log_probs(
         token_entropy = -torch.sum(probs * log_probs_all, dim=-1)  # (B, S)
         result["token_entropy"] = token_entropy
     return result
+
+
+def compute_rollout_rewards(
+    reward_fn: Callable[[str, str], dict[str, float]],
+    rollout_responses: list[str],
+    repeated_ground_truths: list[str],
+) -> tuple[torch.Tensor, dict[str, float]]:
+    """
+    Compute rewards for a list of rollout responses, along with metadata for the reward components.
+    Args:
+        reward_fn: Callable[[str, str], dict[str, float]], Scores the rollout responses against the ground truths, producing a dict with keys "reward", "format_reward", and "answer_reward".
+        rollout_responses: list[str], Rollouts from the policy. The length of this list is `rollout_batch_size` = `n_prompts_per_rollout_batch` * `group_size`.
+        repeated_ground_truths: list[str], The ground truths for the examples. The length of this list is rollout_batch_size, because the ground truth for each example is repeated group_size times.
+    Returns:
+        `raw_rewards` shape (`rollout_batch_size`,). Unnormalized rewards for each rollout response.
+        `metadata` Reward statistics to log. At minimum, include the mean total and format rewards over the rollout batch.
+    """
+    rewards = [
+        Reward.from_dict(reward_fn(rsp, grd))
+        for rsp, grd in zip(rollout_responses, repeated_ground_truths)
+    ]
+
+    raw_rewards = torch.tensor(
+        [r.reward for r in rewards],
+        dtype=torch.float32,
+    )
+
+    metadata = {
+        "mean_reward": raw_rewards.mean().item(),
+        "mean_format_reward": sum(r.format_reward for r in rewards) / len(rewards),
+        "mean_answer_reward": sum(r.answer_reward for r in rewards) / len(rewards),
+    }
+
+    return raw_rewards, metadata

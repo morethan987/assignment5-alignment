@@ -979,6 +979,14 @@ class Reward:
     answer_reward: float
     reward: float
 
+    @classmethod
+    def from_dict(cls, d: dict[str, float]) -> "Reward":
+        return cls(
+            format_reward=d["format_reward"],
+            answer_reward=d["answer_reward"],
+            reward=d["reward"],
+        )
+
 
 def r1_zero_reward_fn(response, ground_truth, fast=True) -> Reward:
     # We are strict about format to evaluate our models.

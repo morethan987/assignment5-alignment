@@ -234,3 +234,33 @@ Returns:
 To test your code, implement `[adapters.run_get_response_log_probs]`. Then run `uv run pytest -k test_get_response_log_probs` and ensure the test passes.
 
 #response[Success. Refer `get_response_log_probs` function in `cs336_alignment/checkpoint.py` file.]
+
+== Computing the rewards of rollouts
+
+*Deliverable*: Implement a method `compute_rollout_rewards` that calculates raw rewards for each rollout response.
+
+The following interface is recommended:
+
+```python
+def compute_rollout_rewards(
+    reward_fn: Callable[[str, str], dict[str, float]],
+    rollout_responses: list[str],
+    repeated_ground_truths: list[str],
+) -> tuple[torch.Tensor, dict[str, float]]:
+```
+
+Compute rewards for a list of rollout responses, along with metadata for the reward components.
+
+Args:
+- `reward_fn: Callable[[str, str], dict[str, float]]` Scores the rollout responses against the ground truths, producing a dict with keys "reward", "format_reward", and "answer_reward".
+- `rollout_responses: list[str]` Rollouts from the policy. The length of this list is `rollout_batch_size` = `n_prompts_per_rollout_batch` \* `group_size`.
+- `repeated_ground_truths: list[str]` The ground truths for the examples. The length of this list is rollout_batch_size, because the ground truth for each example is repeated group_size times.
+
+Returns:
+- `tuple[torch.Tensor, dict[str, float]]`.
+  - `raw_rewards` shape (`rollout_batch_size`,). Unnormalized rewards for each rollout response.
+  - `metadata` Reward statistics to log. At minimum, include the mean total and format rewards over the rollout batch.
+
+To test your code, implement `adapters.run_compute_rollout_rewards`. Then, run the test with `uv run pytest -k compute_rollout_rewards` and make sure your implementation passes it.
+
+#response[Success. Refer `compute_rollout_rewards` function in `cs336_alignment/checkpoint.py` file.]
